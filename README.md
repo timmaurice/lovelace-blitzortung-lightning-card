@@ -23,6 +23,8 @@ You must have the following sensors from the integration:
 
 For the map and radar features to work, you must also enable the creation of `geo_location` entities in the Blitzortung integration's options. The card automatically finds and uses `geo_location.lightning_strike_*` entities.
 
+<!-- ha-marketplace:exclude-start -->
+
 ## Installation
 
 ### Marketplace or HACS (Recommended)
@@ -39,6 +41,8 @@ This card is in the default catalog. From Home Assistant 2026.11, find it under 
 3.  Add the resource reference to your Lovelace configuration under `Settings` -> `Dashboards` -> `...` -> `Resources`. - URL: `/local/blitzortung-lightning-card.js` - Resource Type: `JavaScript Module`
 
 </details>
+
+<!-- ha-marketplace:exclude-end -->
 
 ## Usage
 
