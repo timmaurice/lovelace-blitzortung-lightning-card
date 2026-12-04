@@ -258,6 +258,8 @@ font_color: 'var(--primary-text-color)'
 strike_color: '#ffeb3b'
 ```
 
+<!-- ha-marketplace:exclude-start -->
+
 ## Development
 
 <details>
@@ -286,6 +288,8 @@ strike_color: '#ffeb3b'
 4.  In your Home Assistant instance, you will need to configure Lovelace to use the local development version of the card from `dist/blitzortung-lightning-card.js`.
 
 </details>
+
+<!-- ha-marketplace:exclude-end -->
 
 ---
 
