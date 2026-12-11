@@ -11,8 +11,6 @@ A Home Assistant Lovelace card to display data from the [Blitzortung](https://gi
 
 <img src="https://raw.githubusercontent.com/timmaurice/lovelace-blitzortung-lightning-card/main/image.png" alt="Blitzortung Lightning Card Screenshot" width="500">
 
-https://github.com/user-attachments/assets/1f64ebbe-4d89-4b3c-97a5-98cb74ef4390
-
 ## Prerequisites
 
 This card requires the official [Blitzortung.org integration](https://github.com/mrk-its/homeassistant-blitzortung) to be installed and configured in Home Assistant.
@@ -84,6 +82,10 @@ azimuth_entity: sensor.blitzortung_lightning_azimuth
   - Serves its tiles through Home Assistant itself where possible, so your location is not sent to a third party — see [Map Tile Privacy](#map-tile-privacy).
   - Customizable height via the `map_height` option (e.g., `500px` or `70vh`), allowing you to expand the map visually.
   - Optionally shows where people are via `map_person_entities`, so you can see the strikes relative to yourself rather than only to home.
+
+See it in action:
+
+https://github.com/user-attachments/assets/1f64ebbe-4d89-4b3c-97a5-98cb74ef4390
 
 ## Localization
 
