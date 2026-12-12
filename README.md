@@ -87,6 +87,10 @@ azimuth_entity: sensor.blitzortung_lightning_azimuth
   - Customizable height via the `map_height` option (e.g., `500px` or `70vh`), allowing you to expand the map visually.
   - Optionally shows where people are via `map_person_entities`, so you can see the strikes relative to yourself rather than only to home.
 
+See it in action:
+
+https://github.com/user-attachments/assets/1f64ebbe-4d89-4b3c-97a5-98cb74ef4390
+
 ## Localization
 
 This card is localized for the following languages:
