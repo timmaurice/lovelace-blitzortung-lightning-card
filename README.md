@@ -11,10 +11,6 @@ A Home Assistant Lovelace card to display data from the [Blitzortung](https://gi
 
 <img src="https://raw.githubusercontent.com/timmaurice/lovelace-blitzortung-lightning-card/main/image.png" alt="Blitzortung Lightning Card Screenshot" width="500">
 
-https://github.com/user-attachments/assets/a3a09604-32c8-4d35-9076-0c39bdd5f646
-
-Also on [YouTube](https://youtu.be/Zl0YrtTHKyo).
-
 ## Prerequisites
 
 This card requires the official [Blitzortung.org integration](https://github.com/mrk-its/homeassistant-blitzortung) to be installed and configured in Home Assistant.
@@ -90,6 +86,8 @@ azimuth_entity: sensor.blitzortung_lightning_azimuth
 See it in action:
 
 https://github.com/user-attachments/assets/1f64ebbe-4d89-4b3c-97a5-98cb74ef4390
+
+Also on [YouTube](https://youtu.be/Zl0YrtTHKyo).
 
 ## Localization
 
