@@ -93,6 +93,7 @@ Also on [YouTube](https://youtu.be/Zl0YrtTHKyo).
 
 This card is localized for the following languages:
 
+- Arabic
 - Czech
 - Danish
 - Dutch
