@@ -136,7 +136,8 @@ export class BlitzortungLightningCard extends LitElement {
   public set editMode(editMode: boolean) {
     this._editMode = editMode;
     if (editMode) {
-      this._startSampleStrikeAnimation();
+      // Without hass there is no home to place the samples around; willUpdate starts it once hass arrives.
+      if (this.hass) this._startSampleStrikeAnimation();
     } else {
       this._stopSampleStrikeAnimation();
       this._displayedSampleStrikes = [];
@@ -235,6 +236,10 @@ export class BlitzortungLightningCard extends LitElement {
     const configChanged = changedProperties.has('_config');
     const sampleStrikesChanged = this._editMode && changedProperties.has('_displayedSampleStrikes');
     const shouldUpdateVisuals = hassChanged || configChanged || sampleStrikesChanged;
+
+    if (hassChanged && changedProperties.get('hass') === undefined && this._editMode) {
+      this._startSampleStrikeAnimation();
+    }
 
     // Synchronous, so the render that follows already uses the new strikes (no second render).
     if ((hassChanged || configChanged) && this.hass) {

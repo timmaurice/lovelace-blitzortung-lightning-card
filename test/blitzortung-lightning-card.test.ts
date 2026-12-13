@@ -1031,6 +1031,18 @@ describe('blitzortung-lightning-card', () => {
   });
 
   describe('Audit fixes 2026-12-13', () => {
+    it('starts the preview when edit mode is set before hass', async () => {
+      const preview = document.createElement('blitzortung-lightning-card') as BlitzortungLightningCard;
+      preview.setConfig({ ...mockConfig });
+      expect(() => (preview.editMode = true)).not.toThrow();
+      preview.hass = mockHass;
+      document.body.appendChild(preview);
+      await preview.updateComplete;
+      expect(preview['_displayedSampleStrikes'].length).toBeGreaterThan(0);
+      preview.editMode = false;
+      preview.remove();
+    });
+
     it('renders once for a state change of an entity the card does not use', async () => {
       const renderSpy = vi.spyOn(card as unknown as { render: () => unknown }, 'render');
       card.hass = {
