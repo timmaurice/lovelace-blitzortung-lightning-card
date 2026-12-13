@@ -2,11 +2,9 @@ import { LitElement } from 'lit';
 import { property } from 'lit/decorators.js';
 import { scaleLinear, scalePow } from 'd3-scale';
 import { select } from 'd3-selection';
-import { BlitzortungCardConfig, HomeAssistant } from '../types';
+import { BlitzortungCardConfig, HomeAssistant, Strike } from '../types';
 import { localize } from '../localize';
 import { convertToKm, formatNumber } from '../utils';
-
-type Strike = { distance: number; azimuth: number; timestamp: number; latitude: number; longitude: number };
 
 // Formats a ring distance, dropping a trailing `.0` for integers and using the decimal
 // separator of the locale Home Assistant runs in. The unit is appended only for the outermost
@@ -209,7 +207,7 @@ export class BlitzortungRadarChart extends LitElement {
     // Plot the strikes
     const strikeDots = svg
       .selectAll<SVGCircleElement, Strike>('circle.strike-dot')
-      .data(this.strikes, (d) => d.timestamp)
+      .data(this.strikes, (d) => d.id)
       .join(
         (enter) =>
           enter

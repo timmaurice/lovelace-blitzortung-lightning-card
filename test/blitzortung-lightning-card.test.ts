@@ -6,6 +6,7 @@ import { BlitzortungHistoryChart } from '../src/components/history-chart';
 import { BlitzortungMap } from '../src/components/map';
 import { BlitzortungLightningCard } from '../src/blitzortung-lightning-card';
 import { activateOnKey, entityDisplayName, formatEntityNumber, formatNumber, parseCardLayout } from '../src/utils';
+import { localize } from '../src/localize';
 import { migrateConfig } from '../src/config-migration';
 
 // Add a type for the ha-card element to avoid using 'any'
@@ -687,25 +688,25 @@ describe('blitzortung-lightning-card', () => {
     describe('_getRecentStrikes', () => {
       it('should filter strikes based on the default period (1h)', async () => {
         card.setConfig(mockConfig);
-        await card['_updateStrikes']();
+        card['_strikes'] = card['_getRecentStrikes']();
         expect(card['_strikes'].length).to.equal(3); // 10m, 20m and 40m old
       });
 
       it('should filter strikes for period: 15m', async () => {
         card.setConfig({ ...mockConfig, period: '15m' });
-        await card['_updateStrikes']();
+        card['_strikes'] = card['_getRecentStrikes']();
         expect(card['_strikes'].length).to.equal(1); // 10m old
       });
 
       it('should filter strikes for period: 30m', async () => {
         card.setConfig({ ...mockConfig, period: '30m' });
-        await card['_updateStrikes']();
+        card['_strikes'] = card['_getRecentStrikes']();
         expect(card['_strikes'].length).to.equal(2); // 10m and 20m old
       });
 
       it('should filter strikes for period: 1h', async () => {
         card.setConfig({ ...mockConfig, period: '1h' });
-        await card['_updateStrikes']();
+        card['_strikes'] = card['_getRecentStrikes']();
         expect(card['_strikes'].length).to.equal(3); // 10m, 20m, and 40m old
       });
 
@@ -768,7 +769,7 @@ describe('blitzortung-lightning-card', () => {
         card.hass = mockHassNYC;
         card.setConfig(nycConfig);
         await card.updateComplete;
-        await card['_updateStrikes'](); // Manually trigger strike update
+        card['_strikes'] = card['_getRecentStrikes'](); // Manually trigger strike update
 
         expect(card['_strikes'].length).to.equal(1);
         expect(card['_strikes'][0].latitude).to.be.closeTo(strikeLat, 0.0001);
@@ -825,7 +826,7 @@ describe('blitzortung-lightning-card', () => {
       card.hass = milesHass();
       card.setConfig({ ...mockConfig, lightning_detection_radius: 20 });
       await card.updateComplete;
-      await card['_updateStrikes']();
+      card['_strikes'] = card['_getRecentStrikes']();
       expect(card['_strikes'].length).to.equal(3);
 
       // The same numeric radius read as km excludes the 24.925 km strike - proving the unit,
@@ -833,7 +834,7 @@ describe('blitzortung-lightning-card', () => {
       card.hass = mockHass;
       card.setConfig({ ...mockConfig, lightning_detection_radius: 20 });
       await card.updateComplete;
-      await card['_updateStrikes']();
+      card['_strikes'] = card['_getRecentStrikes']();
       expect(card['_strikes'].length).to.equal(2);
     });
 
@@ -1029,11 +1030,103 @@ describe('blitzortung-lightning-card', () => {
     });
   });
 
+  describe('Audit fixes 2026-12-13', () => {
+    it('renders once for a state change of an entity the card does not use', async () => {
+      const renderSpy = vi.spyOn(card as unknown as { render: () => unknown }, 'render');
+      card.hass = {
+        ...card.hass,
+        states: {
+          ...card.hass.states,
+          'sensor.unrelated': { entity_id: 'sensor.unrelated', state: '1', attributes: {} },
+        },
+      } as HomeAssistant;
+      await card.updateComplete;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await card.updateComplete;
+
+      expect(renderSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('points the preview compass at the sample strike its text names', async () => {
+      const states = Object.fromEntries(
+        Object.entries(mockHass.states).filter(([id]) => !id.startsWith('geo_location.')),
+      );
+      states['sensor.blitzortung_lightning_azimuth'] = {
+        ...mockHass.states['sensor.blitzortung_lightning_azimuth']!,
+        state: '180',
+      };
+      card.hass = { ...mockHass, states } as HomeAssistant;
+      card.editMode = true;
+      await card.updateComplete;
+      await card.updateComplete;
+
+      const shown = card['_getCompassDisplayData'](card['_getStrikesToShow']());
+      const needle = (((card['_compassAngle'] ?? NaN) % 360) + 360) % 360;
+      expect(card['_displayedSampleStrikes'].length).to.be.greaterThan(0);
+      expect(needle).to.equal(parseFloat(shown.azimuth));
+    });
+
+    it('counts a strike stamped slightly in the future in the newest bar', async () => {
+      const t0 = Date.now();
+      const chart = await fixture<BlitzortungHistoryChart>(
+        html`<blitzortung-history-chart
+          .hass=${mockHass}
+          .config=${{ ...mockConfig, period: '1h' }}
+          .historyData=${[
+            { timestamp: t0 - 5 * 60 * 1000, value: 0 },
+            { timestamp: t0 + 5 * 1000, value: 3 },
+          ]}
+        ></blitzortung-history-chart>`,
+      );
+      await chart.updateComplete;
+
+      expect(Array.from(chart.querySelectorAll('.bar-label')).map((el) => el.textContent)[0]).to.equal('3');
+    });
+
+    it('uses the base language for a regional variant before English', () => {
+      const hassIn = (language: string) => ({ ...mockHass, language, locale: { language } }) as HomeAssistant;
+      expect(localize(hassIn('de-CH'), 'component.blc.card.directions.E')).to.equal('O');
+      expect(localize(hassIn('xx-YY'), 'component.blc.card.directions.E')).to.equal('E');
+    });
+  });
+
   describe('90-day statistics fetching', () => {
     const statsCalls = (hass: HomeAssistant) =>
       (hass.callWS as ReturnType<typeof vi.fn>).mock.calls.filter(
         ([msg]) => (msg as { type: string }).type === 'recorder/statistics_during_period',
       ).length;
+
+    it('queries the statistics once when the card is added, and not again on a quick reconnect', async () => {
+      const hass = { ...mockHass, callWS: vi.fn().mockResolvedValue({}) } as HomeAssistant;
+      const el = document.createElement('blitzortung-lightning-card') as BlitzortungLightningCard;
+      el.setConfig(mockConfig);
+      el.hass = hass;
+      document.body.appendChild(el);
+      await el.updateComplete;
+      expect(statsCalls(hass)).toBe(1);
+
+      // HA reconnects the card on every view switch.
+      el.remove();
+      document.body.appendChild(el);
+      el.hass = { ...hass };
+      await el.updateComplete;
+      expect(statsCalls(hass)).toBe(1);
+      el.remove();
+    });
+
+    it('reports the last storm and its peak from the hourly statistics', async () => {
+      const hour = 60 * 60 * 1000;
+      const t = Date.UTC(2026, 11, 1, 12);
+      // An older storm (peak 9), a gap, then the last storm (peak 5) ending in its last hour.
+      const rows = [3, 9, 0, 2, 5, 4, 0].map((max, i) => ({ start: t + i * hour, end: t + (i + 1) * hour, max }));
+      card.hass = {
+        ...mockHass,
+        callWS: vi.fn().mockResolvedValue({ [mockConfig.counter_entity]: rows }),
+      } as HomeAssistant;
+      await card['_fetch90DayStrikeInfo']();
+
+      expect(card['_lastStrikeInformation']).toEqual({ time: new Date(t + 5 * hour), total: 5 });
+    });
 
     it('does not query statistics for unrelated entity updates', async () => {
       const base = { ...mockHass, callWS: vi.fn().mockResolvedValue({}) } as HomeAssistant;
@@ -1243,6 +1336,31 @@ describe('blitzortung-lightning-card', () => {
       maplibreMock.NavigationControl.mockClear();
       maplibreMock.AttributionControl.mockClear();
       maplibreMock.LngLatBounds.extendCalls = [];
+    });
+
+    it('gives two strikes with the same timestamp a marker each', async () => {
+      const ts = new Date(Date.now() - 60 * 1000).toISOString();
+      const strike = (id: string, latitude: number) => ({
+        entity_id: id,
+        state: '1',
+        attributes: { source: 'blitzortung', latitude, longitude: 13.38, publication_date: ts },
+      });
+      card.hass = {
+        ...mockHass,
+        states: {
+          ...mockHass.states,
+          'geo_location.lightning_strike_a': strike('geo_location.lightning_strike_a', 52.53),
+          'geo_location.lightning_strike_b': strike('geo_location.lightning_strike_b', 52.54),
+        },
+      } as HomeAssistant;
+      const mapComponent = await setupMapComponent({ ...mockConfig, period: '15m' });
+      await mapComponent.updateComplete;
+
+      // strike_1 (10 minutes old) plus the two that share a timestamp.
+      const strikeMarkers = maplibreMock.Marker.mock.calls.filter((call) =>
+        (call[0] as { element?: HTMLElement } | undefined)?.element?.classList.contains('strike-marker-wrapper'),
+      );
+      expect(strikeMarkers).toHaveLength(3);
     });
 
     // Ported from earthquakelist#19: a swipe or wheel over the map should be able to scroll the
@@ -2306,9 +2424,28 @@ describe('blitzortung-lightning-card', () => {
     });
 
     it('renders radar grid labels with the locale decimal separator and the unit only once', async () => {
-      card.hass = germanHass();
+      // The radar only renders with a strike inside the 2 km radius: one about 1 km north of home.
+      const hass = germanHass();
+      card.hass = {
+        ...hass,
+        states: {
+          ...hass.states,
+          'geo_location.lightning_strike_near': {
+            entity_id: 'geo_location.lightning_strike_near',
+            state: '1.1',
+            attributes: {
+              source: 'blitzortung',
+              latitude: 52.53,
+              longitude: 13.38,
+              publication_date: new Date(Date.now() - 60 * 1000).toISOString(),
+            },
+          },
+        },
+      };
       card.setConfig({ ...mockConfig, lightning_detection_radius: 2, show_grid_labels: true });
       await card.updateComplete;
+      await (card.shadowRoot?.querySelector('blitzortung-radar-chart') as { updateComplete?: Promise<unknown> } | null)
+        ?.updateComplete;
 
       const labels = Array.from(
         card.shadowRoot?.querySelector('blitzortung-radar-chart')?.querySelectorAll('.grid-label') ?? [],
@@ -2385,7 +2522,7 @@ describe('blitzortung-lightning-card', () => {
       card.hass = germanHass();
       card.setConfig({ ...mockConfig });
       await card.updateComplete;
-      await card['_updateStrikes']();
+      card['_strikes'] = card['_getRecentStrikes']();
 
       const strike = card['_strikes'][0]!;
       const content = card['_getStrikeTooltipContent'](strike, 'km');

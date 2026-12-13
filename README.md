@@ -23,6 +23,8 @@ You must have the following sensors from the integration:
 
 For the map and radar features to work, you must also enable the creation of `geo_location` entities in the Blitzortung integration's options. The card automatically finds and uses `geo_location.lightning_strike_*` entities.
 
+On iPhone and iPad the card needs iOS or iPadOS 16.4 or newer (Safari 16.4); current Chrome, Firefox and Edge are fine. The map library it ships with, [MapLibre GL](https://maplibre.org/), uses JavaScript that older Safari versions cannot read, and because the card is a single file, such a browser cannot load the card at all, with or without a map.
+
 <!-- ha-marketplace:exclude-start -->
 
 ## Installation
@@ -237,7 +239,7 @@ The card uses the `geo_location.lightning_strike_*` entities to plot strikes fro
 Most people spend much of their time inside the detection radius but away from home, so the map can also show where they are: list `person` or `device_tracker` entities under `map_person_entities` and each one is drawn as a marker, using their Home Assistant avatar where they have one. Only entities whose location comes from GPS can be placed — a router- or Bluetooth-based tracker knows a zone name and nothing more, and is skipped rather than guessed at. People deliberately do not take part in auto-zoom: one person away on holiday would otherwise zoom the map out far enough to lose the strikes entirely.
 
 > [!NOTE]
-> The map renders with [MapLibre GL](https://maplibre.org/) and vector tiles, which MapLibre's worker requires to be bundled into the card. That puts the shipped card at roughly 1.3 MB unminified — a single first load per browser session, then served from cache. Because the bundle is emitted as one self-contained file (`inlineDynamicImports`), the map cannot be split into a chunk loaded only when the card has a map tile.
+> The map renders with [MapLibre GL](https://maplibre.org/) and vector tiles, which MapLibre's worker requires to be bundled into the card. That puts the shipped card at about 1.9 MB (minified) — a single first load per browser session, then served from cache. Because the bundle is emitted as one self-contained file (`inlineDynamicImports`), the map cannot be split into a chunk loaded only when the card has a map tile.
 
 ## Example Configuration
 

@@ -2,7 +2,7 @@ import { LitElement, TemplateResult, html, nothing } from 'lit';
 import { property, state } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
 import { styleMap } from 'lit/directives/style-map.js';
-import { BlitzortungCardConfig, HomeAssistant, LayoutComponent, LayoutItem, WindowWithCards } from './types';
+import { BlitzortungCardConfig, HomeAssistant, LayoutComponent, LayoutItem, Strike, WindowWithCards } from './types';
 
 // Statically import the editor to bundle it into a single file.
 import sampleStrikes from './sample.json';
@@ -27,6 +27,7 @@ import {
   formatNumber,
   layoutFromSectionOrder,
   normalizeCssLength,
+  periodToMs,
   parseCardLayout,
 } from './utils';
 import cardStyles from './styles/blitzortung-lightning-card.scss';
@@ -40,7 +41,6 @@ const STATS_REFRESH_INTERVAL_MS = 10 * 60 * 1000;
 const HISTORY_REFRESH_INTERVAL_MS = 30 * 1000;
 
 // We filter for entities with lat/lon, so we can make them non-optional here for better type safety.
-type Strike = { distance: number; azimuth: number; timestamp: number; latitude: number; longitude: number };
 
 export class BlitzortungLightningCard extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
@@ -96,7 +96,6 @@ export class BlitzortungLightningCard extends LitElement {
     this._cardJustConnected = true;
     // Add a listener to handle when the tab's visibility changes
     document.addEventListener('visibilitychange', this._handleVisibilityChange);
-    this._fetch90DayStrikeInfo();
   }
 
   disconnectedCallback(): void {
@@ -237,8 +236,13 @@ export class BlitzortungLightningCard extends LitElement {
     const sampleStrikesChanged = this._editMode && changedProperties.has('_displayedSampleStrikes');
     const shouldUpdateVisuals = hassChanged || configChanged || sampleStrikesChanged;
 
+    // Synchronous, so the render that follows already uses the new strikes (no second render).
+    if ((hassChanged || configChanged) && this.hass) {
+      this._strikes = this._getRecentStrikes();
+    }
+
     if (shouldUpdateVisuals) {
-      const { azimuth } = this._getCompassDisplayData(this._strikes);
+      const { azimuth } = this._getCompassDisplayData(this._getStrikesToShow());
       const newAzimuth = parseFloat(azimuth);
 
       if (!isNaN(newAzimuth)) {
@@ -260,26 +264,8 @@ export class BlitzortungLightningCard extends LitElement {
     }
   }
 
-  private get _historyMaxAgeMs(): number {
-    const period = this._config.period ?? '1h';
-    if (period === '15m') {
-      return 15 * 60 * 1000;
-    }
-    if (period === '30m') {
-      return 30 * 60 * 1000;
-    }
-    return 60 * 60 * 1000; // 1h
-  }
-
-  private get _radarMaxAgeMs(): number {
-    const period = this._config.period ?? '1h';
-    if (period === '15m') {
-      return 15 * 60 * 1000;
-    }
-    if (period === '30m') {
-      return 30 * 60 * 1000;
-    }
-    return 60 * 60 * 1000; // 1h
+  private get _periodMs(): number {
+    return periodToMs(this._config.period);
   }
 
   // Distances are displayed in whatever unit the distance entity reports, so that a user whose
@@ -318,11 +304,12 @@ export class BlitzortungLightningCard extends LitElement {
   private _getSampleStrikes(): Strike[] {
     const homeCoords = this._getHomeCoordinates();
     if (!homeCoords) return [];
-    const strikes = sampleStrikes.map((strike) => {
+    const strikes = sampleStrikes.map((strike, index) => {
       const dest = destinationPoint(homeCoords.lat, homeCoords.lon, strike.distance, strike.azimuth);
 
       return {
         ...strike,
+        id: `sample-${index}`,
         timestamp: 0, // Placeholder, will be set dynamically in the animation
         latitude: dest.latitude,
         longitude: dest.longitude,
@@ -390,9 +377,9 @@ export class BlitzortungLightningCard extends LitElement {
     return this._placedTiles().filter((item) => item.component !== 'history' || this._hasHistoryChartToShow());
   }
 
-  private async _getRecentStrikes(): Promise<Strike[]> {
+  private _getRecentStrikes(): Strike[] {
     const now = Date.now();
-    const oldestTimestamp = now - this._radarMaxAgeMs;
+    const oldestTimestamp = now - this._periodMs;
 
     const homeCoords = this._getHomeCoordinates();
     if (!homeCoords) return [];
@@ -415,6 +402,7 @@ export class BlitzortungLightningCard extends LitElement {
         const distanceToHome = calculateDistance(homeLat, homeLon, latitude, longitude);
 
         return {
+          id: entity.entity_id,
           distance: distanceToHome,
           azimuth: calculateAzimuth(homeLat, homeLon, latitude, longitude),
           timestamp: pubDate,
@@ -432,10 +420,6 @@ export class BlitzortungLightningCard extends LitElement {
         return strike.distance <= this._getDetectionRadiusKm();
       })
       .sort((a, b) => b.timestamp - a.timestamp);
-  }
-
-  private async _updateStrikes(): Promise<void> {
-    this._strikes = await this._getRecentStrikes();
   }
 
   private _getStrikeTooltipContent(strike: Strike, distanceUnit: string): TemplateResult {
@@ -498,7 +482,7 @@ export class BlitzortungLightningCard extends LitElement {
     // Use Home Assistant REST API to fetch history for the count entity
     const entityId = this._config.counter_entity;
     const now = new Date();
-    const start = new Date(now.getTime() - this._historyMaxAgeMs);
+    const start = new Date(now.getTime() - this._periodMs);
     const url = `history/period/${start.toISOString()}?filter_entity_id=${entityId}&minimal_response`;
     // The `minimal_response` parameter returns a different data structure, but `callApi`
     // transforms it back to the verbose format for us.
@@ -688,17 +672,11 @@ export class BlitzortungLightningCard extends LitElement {
 
     // If visuals need updating, re-render things.
     if (shouldUpdateVisuals) {
-      this._updateStrikes();
-
       // Refetch the 90-day statistics on config change or after a throttle interval. Not per
       // counter change: in a storm that is every strike, and the result only shows once it is over.
       const throttleElapsed = Date.now() - this._last90DayFetchAt >= STATS_REFRESH_INTERVAL_MS;
       if (configChanged || (hassChanged && throttleElapsed)) {
         this._fetch90DayStrikeInfo();
-      }
-
-      if (this._strikes.length === 0 && !this._editMode) {
-        // No recent strikes, use the 90-day history as the fallback.
       }
     }
     // History chart logic
@@ -803,7 +781,7 @@ export class BlitzortungLightningCard extends LitElement {
           .hass=${this.hass}
           .config=${this._config}
           .strikes=${strikesToShow}
-          .maxAgeMs=${this._radarMaxAgeMs}
+          .maxAgeMs=${this._periodMs}
           .distanceUnit=${distanceUnit}
         ></blitzortung-radar-chart>
       </div>`;
