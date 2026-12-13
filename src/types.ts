@@ -1,6 +1,16 @@
 // By defining the types locally, we make the card self-contained and avoid
 // dependency conflicts that can cause issues with the visual editor.
 
+/** A strike as the card shows it. `id` is the geo_location entity id (sample strikes get their own). */
+export interface Strike {
+  id: string;
+  distance: number;
+  azimuth: number;
+  timestamp: number;
+  latitude: number;
+  longitude: number;
+}
+
 export interface HassEntity {
   entity_id: string;
   state: string;

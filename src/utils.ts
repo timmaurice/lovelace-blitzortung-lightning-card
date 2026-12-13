@@ -195,6 +195,11 @@ export function convertDistance(km: number, unit: string): number {
  * @param unit The unit `distance` is expressed in (e.g. 'km', 'mi').
  * @returns The distance in kilometers.
  */
+/** The time window a `period` covers, in milliseconds. Radar, map and history all use it. */
+export function periodToMs(period: BlitzortungCardConfig['period']): number {
+  return (period === '15m' ? 15 : period === '30m' ? 30 : 60) * 60 * 1000;
+}
+
 export function convertToKm(distance: number, unit: string): number {
   return unit === 'mi' ? distance * KM_PER_MILE : distance;
 }

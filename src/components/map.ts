@@ -4,12 +4,10 @@ import type { Map as MapLibreMap, MapOptions, Marker, LngLatBounds, IControl, Re
 import { scalePow } from 'd3-scale';
 import maplibreCss from 'maplibre-gl/dist/maplibre-gl.css';
 import mapStyles from '../styles/map-styles.scss';
-import { BlitzortungCardConfig, HomeAssistant, MapTileSource } from '../types';
+import { BlitzortungCardConfig, HomeAssistant, MapTileSource, Strike } from '../types';
 import { localize } from '../localize';
-import { entityDisplayName } from '../utils';
+import { entityDisplayName, periodToMs } from '../utils';
 import { installMapLibreWorker } from '../maplibre-worker';
-
-type Strike = { distance: number; azimuth: number; timestamp: number; latitude: number; longitude: number };
 
 type PersonLocation = { entityId: string; lat: number; lon: number; name: string; picture?: string };
 
@@ -130,11 +128,11 @@ export class BlitzortungMap extends LitElement {
   @state() private _isLocked = false;
 
   private _map: MapLibreMap | undefined = undefined;
-  private _strikeMarkers: Map<number, Marker> = new Map();
+  private _strikeMarkers: Map<string, Marker> = new Map();
   private _homeMarker: Marker | undefined;
   private _personMarkers: Map<string, Marker> = new Map();
   private _appliedPersonSignature: string | undefined;
-  private _newestStrikeTimestamp: number | null = null;
+  private _newestStrikeId: string | null = null;
   private _maplibregl: typeof import('maplibre-gl') | undefined;
   private _programmaticMapChange = false;
   private _programmaticChangeSettleTimer: number | undefined;
@@ -278,7 +276,7 @@ export class BlitzortungMap extends LitElement {
             marker.remove();
           });
           this._strikeMarkers.clear();
-          this._newestStrikeTimestamp = null;
+          this._newestStrikeId = null;
           this._updateMapMarkers();
         } else if (
           oldConfig.map_auto_zoom !== this.config.map_auto_zoom ||
@@ -507,15 +505,15 @@ export class BlitzortungMap extends LitElement {
 
     // Strikes
     const now = Date.now();
-    const maxAgeMs = (this.config.period === '15m' ? 15 : this.config.period === '30m' ? 30 : 60) * 60 * 1000;
+    const maxAgeMs = periodToMs(this.config.period);
     // The scale takes the strike's age (0..period), so the exponent really shapes the curve:
     // opacity = 1 - (age / period) ^ 0.7.
     const opacityScale = scalePow().exponent(0.7).domain([0, maxAgeMs]).range([1, 0]).clamp(true);
 
-    const newStrikeTimestamps = new Set(this.strikes.map((s) => s.timestamp));
+    const newStrikeIds = new Set(this.strikes.map((s) => s.id));
     const currentNewestStrike = this.strikes.length > 0 ? this.strikes[0] : null;
 
-    const previousNewestTimestamp = this._newestStrikeTimestamp;
+    const previousNewestId = this._newestStrikeId;
 
     // Add new markers and update existing ones. The age fade goes through `setOpacity`, never
     // `style.opacity`: MapLibre owns the marker element's opacity and rewrites it from its own
@@ -524,10 +522,13 @@ export class BlitzortungMap extends LitElement {
       const isNewest = index === 0;
       const zIndex = this.strikes.length - index + (isNewest ? 1000 : 0);
       const opacity = opacityScale(now - strike.timestamp);
-      if (!this._strikeMarkers.has(strike.timestamp)) {
+      if (!this._strikeMarkers.has(strike.id)) {
         const el = this._buildStrikeMarkerElement();
         el.style.zIndex = String(zIndex);
-        el.addEventListener('mouseenter', (e) => this._showTooltip(e, strike));
+        // Looked up on hover: the marker outlives this strike object (same id, newer data).
+        el.addEventListener('mouseenter', (e) =>
+          this._showTooltip(e, this.strikes.find((s) => s.id === strike.id) ?? strike),
+        );
         el.addEventListener('mousemove', (e) => this._moveTooltip(e));
         el.addEventListener('mouseleave', () => this._hideTooltip());
 
@@ -536,10 +537,11 @@ export class BlitzortungMap extends LitElement {
           .setOpacity(opacity)
           .addTo(this._map!);
 
-        this._strikeMarkers.set(strike.timestamp, strikeMarker);
+        this._strikeMarkers.set(strike.id, strikeMarker);
       } else {
-        const existingMarker = this._strikeMarkers.get(strike.timestamp);
+        const existingMarker = this._strikeMarkers.get(strike.id);
         if (existingMarker) {
+          existingMarker.setLngLat([strike.longitude, strike.latitude]);
           existingMarker.getElement().style.zIndex = String(zIndex);
           existingMarker.setOpacity(opacity);
         }
@@ -548,25 +550,25 @@ export class BlitzortungMap extends LitElement {
     });
 
     // Remove old markers
-    this._strikeMarkers.forEach((marker, timestamp) => {
-      if (!newStrikeTimestamps.has(timestamp)) {
+    this._strikeMarkers.forEach((marker, id) => {
+      if (!newStrikeIds.has(id)) {
         marker.remove();
-        this._strikeMarkers.delete(timestamp);
+        this._strikeMarkers.delete(id);
       }
     });
 
     // Update 'new-strike' class
-    if (currentNewestStrike?.timestamp !== previousNewestTimestamp) {
-      if (previousNewestTimestamp) {
-        this._strikeMarkers.get(previousNewestTimestamp)?.removeClassName(NEW_STRIKE_CLASS);
+    if (currentNewestStrike?.id !== previousNewestId) {
+      if (previousNewestId) {
+        this._strikeMarkers.get(previousNewestId)?.removeClassName(NEW_STRIKE_CLASS);
       }
-      const newMarker = currentNewestStrike ? this._strikeMarkers.get(currentNewestStrike.timestamp) : undefined;
+      const newMarker = currentNewestStrike ? this._strikeMarkers.get(currentNewestStrike.id) : undefined;
       if (newMarker) {
         requestAnimationFrame(() => newMarker.addClassName(NEW_STRIKE_CLASS));
       }
     }
 
-    this._newestStrikeTimestamp = currentNewestStrike ? currentNewestStrike.timestamp : null;
+    this._newestStrikeId = currentNewestStrike ? currentNewestStrike.id : null;
     this._autoZoomMap(bounds);
   }
 
@@ -664,7 +666,7 @@ export class BlitzortungMap extends LitElement {
       this._personMarkers.clear();
       this._appliedPersonSignature = undefined;
       this._homeMarker = undefined;
-      this._newestStrikeTimestamp = null;
+      this._newestStrikeId = null;
       this._recenterButton = undefined;
       this._mapTools = undefined;
       this._userInteractedWithMap = false;

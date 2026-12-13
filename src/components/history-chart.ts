@@ -1,6 +1,5 @@
 import { LitElement } from 'lit';
 import { property } from 'lit/decorators.js';
-import { max } from 'd3-array';
 import { scaleLinear } from 'd3-scale';
 import { select } from 'd3-selection';
 import { BlitzortungCardConfig, HomeAssistant } from '../types';
@@ -82,7 +81,8 @@ export class BlitzortungHistoryChart extends LitElement {
     for (const delta of deltas) {
       const ageMinutes = (now - delta.timestamp) / (60 * 1000);
       if (ageMinutes < bucketDurationMinutes * buckets.length) {
-        const bucketIndex = Math.floor(ageMinutes / bucketDurationMinutes);
+        // A strike stamped slightly in the future (browser clock behind HA) belongs to the newest bucket.
+        const bucketIndex = Math.max(0, Math.floor(ageMinutes / bucketDurationMinutes));
         buckets[bucketIndex] += delta.count;
       }
     }
@@ -141,7 +141,7 @@ export class BlitzortungHistoryChart extends LitElement {
 
     // A floor of 5 keeps a quiet hour from drawing one stray strike as a full-height bar, while
     // still letting a typical storm use most of the height.
-    const yMax = Math.max(5, max(buckets) ?? 0);
+    const yMax = Math.max(5, ...buckets);
     const xScale = scaleLinear().domain([0, buckets.length]).range([0, chartWidth]);
 
     // Rounded with the same tick count the axis is drawn with, so the top of the scale is labelled.

@@ -65,7 +65,9 @@ export function localize(hass: HomeAssistant, key: string, placeholders: Record<
   const translationKey = key.replace('component.blc.', '');
   const keyParts = translationKey.split('.');
 
-  const translation = _getTranslation(lang, keyParts) ?? _getTranslation('en', keyParts);
+  // Regional variants (de-CH, es-419) use the base language before falling back to English.
+  const translation =
+    _getTranslation(lang, keyParts) ?? _getTranslation(lang.split('-')[0], keyParts) ?? _getTranslation('en', keyParts);
 
   if (typeof translation === 'string') {
     let finalString = translation;
