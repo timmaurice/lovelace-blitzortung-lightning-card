@@ -3150,6 +3150,18 @@ describe('blitzortung-lightning-card-editor', () => {
 
   // `ha-entities-picker` ships in the `ha-selector-entity` chunk, which only loads when an
   // entity selector renders; a hidden `ha-selector` triggers that import.
+  it('names the colour field in the labels of its picker and clear button, in the UI language', async () => {
+    const editor = await setupEditor();
+    editor.hass = { ...mockHass, language: 'de' };
+    await editor.updateComplete;
+
+    const wrapper = editor.shadowRoot!.querySelector('[data-config-value="grid_color"]')!;
+    expect(wrapper.querySelector('.color-preview')?.getAttribute('aria-label')).to.equal(
+      'Farbauswahl für Radar Gitterfarbe (Optional) öffnen oder schließen',
+    );
+    expect(wrapper.querySelector('.clear-button')?.getAttribute('title')).to.equal('Farbe entfernen');
+  });
+
   describe('map_person_entities field', () => {
     it('renders the hidden selector, and no hint, while the picker is undefined', async () => {
       expect(customElements.get('ha-entities-picker'), 'test assumes the picker starts undefined').toBeUndefined();
