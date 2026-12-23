@@ -326,6 +326,18 @@ describe('blitzortung-lightning-card', () => {
 
     // Test case for the scenario where there are no recent lightning strikes.
     // It verifies that the "No strikes" message is displayed.
+    it('waits for hass when it is connected with only a config', async () => {
+      const el = document.createElement('blitzortung-lightning-card') as BlitzortungLightningCard;
+      el.setConfig(mockConfig);
+      document.body.appendChild(el);
+      await expect(el.updateComplete).resolves.toBe(true);
+
+      el.hass = mockHass;
+      await el.updateComplete;
+      expect(el.shadowRoot?.querySelector('blitzortung-compass')).not.toBeNull();
+      el.remove();
+    });
+
     it('displays "No strikes" message when there are no strikes and not in edit mode', async () => {
       card.hass = noStrikeHass;
       await card.updateComplete;
@@ -1109,7 +1121,7 @@ describe('blitzortung-lightning-card', () => {
       ).length;
 
     it('queries the statistics once when the card is added, and not again on a quick reconnect', async () => {
-      const hass = { ...mockHass, callWS: vi.fn().mockResolvedValue({}) } as HomeAssistant;
+      const hass = { ...noStrikeHass, callWS: vi.fn().mockResolvedValue({}) } as HomeAssistant;
       const el = document.createElement('blitzortung-lightning-card') as BlitzortungLightningCard;
       el.setConfig(mockConfig);
       el.hass = hass;
@@ -1141,7 +1153,7 @@ describe('blitzortung-lightning-card', () => {
     });
 
     it('does not query statistics for unrelated entity updates', async () => {
-      const base = { ...mockHass, callWS: vi.fn().mockResolvedValue({}) } as HomeAssistant;
+      const base = { ...noStrikeHass, callWS: vi.fn().mockResolvedValue({}) } as HomeAssistant;
       card.hass = base;
       await card.updateComplete;
       const before = statsCalls(base);
@@ -1275,6 +1287,20 @@ describe('blitzortung-lightning-card', () => {
       await new Promise((r) => setTimeout(r));
 
       expect(card['_historyData'].map((d) => d.value)).toEqual([2]);
+    });
+
+    it('fetches history when the tile is added to a card that started without it', async () => {
+      const callApi = vi.fn().mockResolvedValue([[]]);
+      const el = await fixture<BlitzortungLightningCard>(
+        html`<blitzortung-lightning-card .hass=${{ ...mockHass, callApi }}></blitzortung-lightning-card>`,
+      );
+      el.setConfig({ ...mockConfig, card_layout: [{ compass: { width: 'full' } }] });
+      await el.updateComplete;
+      expect(callApi).not.toHaveBeenCalled();
+
+      el.setConfig({ ...mockConfig, card_layout: [{ compass: { width: 'full' } }, { history: { width: 'full' } }] });
+      await el.updateComplete;
+      expect(callApi).toHaveBeenCalledOnce();
     });
 
     it('fetches history when period changes', async () => {
@@ -2755,11 +2781,28 @@ describe('blitzortung-lightning-card', () => {
       at(card.shadowRoot!.querySelector('.radar-chart')!, 140, 220);
       at(card.shadowRoot!.querySelector('blitzortung-compass')!, 640, 220);
 
-      card.requestUpdate();
+      card.setConfig({ ...card['_config'], always_show_full_card: true });
       await card.updateComplete;
 
       expect((card.shadowRoot!.querySelector('.radar-chart') as HTMLElement).dataset.column).to.equal('left');
       expect((card.shadowRoot!.querySelector('blitzortung-compass') as HTMLElement).dataset.column).to.equal('right');
+    });
+
+    it('measures the tiles when one appears, but not on every Home Assistant update', async () => {
+      card['_historyData'] = [];
+      await card.updateComplete;
+      const measure = vi.spyOn(card.shadowRoot!.querySelector('.card-content')!, 'getBoundingClientRect');
+
+      card.hass = { ...mockHass };
+      await card.updateComplete;
+      expect(measure).not.toHaveBeenCalled();
+
+      card['_historyData'] = [
+        { timestamp: 1, value: 1 },
+        { timestamp: 2, value: 2 },
+      ];
+      await card.updateComplete;
+      expect(measure).toHaveBeenCalledOnce();
     });
 
     it('gives a compass whose radar was switched off with show_radar the full width', async () => {
