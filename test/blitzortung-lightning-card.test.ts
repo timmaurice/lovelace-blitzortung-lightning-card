@@ -24,20 +24,20 @@ const { maplibreMock, mapInstanceMock, createMarkerInstanceMock, controlElements
   // Mimics `_autoZoomMap`'s isEmpty/NE/SW checks closely enough for `new maplibregl.LngLatBounds()`.
   class MockLngLatBounds {
     static extendCalls: [number, number][] = [];
-    private _extended = false;
+    private _points: [number, number][] = [];
     extend(lngLat: [number, number]) {
-      this._extended = true;
+      this._points.push(lngLat);
       MockLngLatBounds.extendCalls.push(lngLat);
       return this;
     }
     isEmpty() {
-      return !this._extended;
+      return this._points.length === 0;
     }
     getNorthEast() {
-      return this._extended ? { lng: 1, lat: 1 } : { lng: 0, lat: 0 };
+      return { lng: Math.max(...this._points.map((p) => p[0])), lat: Math.max(...this._points.map((p) => p[1])) };
     }
     getSouthWest() {
-      return { lng: 0, lat: 0 };
+      return { lng: Math.min(...this._points.map((p) => p[0])), lat: Math.min(...this._points.map((p) => p[1])) };
     }
   }
 
@@ -2301,6 +2301,35 @@ describe('blitzortung-lightning-card', () => {
 
         await waitUntil(() => mapInstanceMock.fitBounds.mock.calls.length > 0, 'Map never fit to the strikes');
         expect(maplibreMock.Map.mock.calls[0][0].zoom).to.equal(8);
+      });
+
+      // A refit closes the open strike tooltip and swallows a drag that has just started.
+      it('refits for a strike outside the view, but not when the strikes did not change', async () => {
+        const map = await setupFreshMapComponent({ ...mockConfig });
+        const freshCard = (map.getRootNode() as ShadowRoot).host as BlitzortungLightningCard;
+        const update = async (extra: HomeAssistant['states']) => {
+          freshCard.hass = { ...mockHass, states: { ...mockHass.states, ...extra } };
+          await freshCard.updateComplete;
+          await map.updateComplete;
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        };
+        await waitUntil(() => mapInstanceMock.fitBounds.mock.calls.length > 0, 'Map never fit to the strikes');
+        mapInstanceMock.fitBounds.mockClear();
+
+        for (const state of ['1', '2', '3']) {
+          await update({ 'sensor.power': { entity_id: 'sensor.power', state, attributes: {} } });
+        }
+        expect(mapInstanceMock.fitBounds).not.toHaveBeenCalled();
+
+        const strike = mockHass.states['geo_location.lightning_strike_1'];
+        await update({
+          'geo_location.lightning_strike_9': {
+            ...strike,
+            entity_id: 'geo_location.lightning_strike_9',
+            attributes: { ...strike.attributes, latitude: 52.0 },
+          },
+        });
+        expect(mapInstanceMock.fitBounds).toHaveBeenCalledOnce();
       });
 
       // `map_zoom` is not exclusive to auto-zoom off: it seeds the opening camera either way,

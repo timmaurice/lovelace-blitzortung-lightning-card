@@ -3,6 +3,7 @@ import {
   removeSensors,
   removeState,
   setSensors,
+  setState,
   setStrike,
   useDashboard,
   type SeededStrike,
@@ -144,6 +145,37 @@ test.describe('The card with seeded strikes', () => {
 
       // A marker style from the config reaches the DOM.
       expect(consoleErrors.filter((text) => /blitzortung/i.test(text))).toEqual([]);
+    });
+
+    test('map tooltip stays open while other states change', async ({ page }) => {
+      await page.goto(`/${fullCard}/0`);
+      const marker = page.locator('blitzortung-map .strike-marker-wrapper').first();
+      await expect(marker).toBeVisible({ timeout: 60_000 });
+      await marker.scrollIntoViewIfNeeded();
+      await marker.hover();
+      const tooltip = page.locator('blitzortung-lightning-card .custom-tooltip');
+      await expect(tooltip).toHaveClass(/visible/);
+
+      // Hovering re-renders the card, and so does every state change: neither may move the map.
+      await tooltip.evaluate((element) => {
+        const seen = window as unknown as { tooltipClosed: number };
+        seen.tooltipClosed = 0;
+        new MutationObserver(() => {
+          if (!element.classList.contains('visible')) seen.tooltipClosed++;
+        }).observe(element, { attributeFilter: ['class'] });
+      });
+      for (let i = 0; i < 5; i++) {
+        await setState(`sensor.${PREFIX}_unrelated`, String(i));
+        await page.waitForTimeout(200);
+      }
+      await expect(tooltip).toHaveClass(/visible/);
+      expect(await page.evaluate(() => (window as unknown as { tooltipClosed: number }).tooltipClosed)).toBe(0);
+      await removeState(`sensor.${PREFIX}_unrelated`);
+
+      // The hovered strike itself going away does close it.
+      await removeState(STRIKES[0].entityId);
+      await expect(tooltip).not.toHaveClass(/visible/);
+      await setStrike(STRIKES[0]);
     });
 
     test('map marker style from the config reaches the marker', async ({ page }) => {
