@@ -143,7 +143,17 @@ test.describe('The card with seeded strikes', () => {
       await expect(map.locator('.home-marker')).toHaveCount(1, { timeout: 60_000 });
       await expect(map.locator('.strike-marker-wrapper')).toHaveCount(EXPECTED, { timeout: 60_000 });
 
-      // A marker style from the config reaches the DOM.
+      // The canvas and the markers are there even when MapLibre's worker, which the bundle ships as
+      // a string, does not run. Only a map that has parsed its style and tiles proves it does.
+      await page.waitForFunction(
+        (element) => {
+          const live = (element as unknown as { _map?: { isStyleLoaded(): boolean; areTilesLoaded(): boolean } })._map;
+          return !!live?.isStyleLoaded() && live.areTilesLoaded();
+        },
+        await map.elementHandle(),
+        { timeout: 60_000 },
+      );
+
       expect(consoleErrors.filter((text) => /blitzortung/i.test(text))).toEqual([]);
     });
 
