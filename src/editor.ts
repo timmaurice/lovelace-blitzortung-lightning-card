@@ -18,6 +18,7 @@ import {
   MAX_MAP_SPAN,
   activateOnKey,
   convertToKm,
+  fireEvent,
   formatNumber,
   isDefaultLayout,
   layoutFromSectionOrder,
@@ -453,12 +454,7 @@ class BlitzortungLightningCardEditor extends LitElement implements LovelaceCardE
 
   private _fireConfigChanged(config: BlitzortungCardConfig): void {
     this._config = config;
-    const event = new CustomEvent('config-changed', {
-      detail: { config },
-      bubbles: true,
-      composed: true,
-    });
-    this.dispatchEvent(event);
+    fireEvent(this, 'config-changed', { config });
   }
 
   private _renderField(fieldConfig: {
@@ -587,6 +583,7 @@ class BlitzortungLightningCardEditor extends LitElement implements LovelaceCardE
         this._closeColorPicker();
       };
 
+      const clearLabel = localize(this.hass, 'component.blc.editor.color_clear');
       const isPickerOpen = this._colorPickerOpenFor === fieldConfig.configValue;
 
       return html`
@@ -595,10 +592,16 @@ class BlitzortungLightningCardEditor extends LitElement implements LovelaceCardE
             .label=${localize(this.hass, fieldConfig.label)}
             .value=${value}
             .configValue=${fieldConfig.configValue}
-            .placeholder=${'e.g., #ff0000 or var(--primary-color)'}
+            .placeholder=${localize(this.hass, 'component.blc.editor.color_placeholder')}
             @input=${this._valueChanged}
           >
-            <ha-icon-button slot="end" class="clear-button" .label=${'Clear'} @click=${handleClear} title="Clear color">
+            <ha-icon-button
+              slot="end"
+              class="clear-button"
+              .label=${clearLabel}
+              title=${clearLabel}
+              @click=${handleClear}
+            >
               <ha-icon icon="mdi:close"></ha-icon>
             </ha-icon-button>
           </ha-input>
@@ -606,7 +609,9 @@ class BlitzortungLightningCardEditor extends LitElement implements LovelaceCardE
             class="color-preview"
             role="button"
             tabindex="0"
-            aria-label=${`Toggle color picker for ${fieldConfig.label}`}
+            aria-label=${localize(this.hass, 'component.blc.editor.color_toggle', {
+              name: localize(this.hass, fieldConfig.label),
+            })}
             style="background-color: ${resolvedValue || 'transparent'}"
             @click=${() => this._toggleColorPicker(fieldConfig.configValue)}
             @keydown=${(e: KeyboardEvent) => this._handleColorPickerKeyDown(e, fieldConfig.configValue)}

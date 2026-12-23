@@ -14,6 +14,15 @@ const PX_PER_Y_TICK = 35;
 const HISTORY_REDRAW_INTERVAL_MS = 60 * 1000;
 const HISTORY_CHART_MARGIN = { top: 15, right: 5, bottom: 35, left: 30 };
 
+const BAR_COLORS = ['#8B0000', '#B22222', '#D22B2B', '#FF7F00', '#FFD700', '#CCCCCC'];
+const SAMPLE_BARS = [1, 2, 4, 1, 2, 1];
+// Per period: the minutes one bar covers, and the default colour and sample value of each bar.
+const PERIOD_BARS = {
+  '15m': { minutes: 3, colors: ['#8B0000', '#D22B2B', '#FF7F00', '#FFD700', '#CCCCCC'], sample: [2, 1, 4, 1, 2] },
+  '30m': { minutes: 5, colors: BAR_COLORS, sample: SAMPLE_BARS },
+  '1h': { minutes: 10, colors: BAR_COLORS, sample: SAMPLE_BARS },
+};
+
 export class BlitzortungHistoryChart extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ attribute: false }) public config!: BlitzortungCardConfig;
@@ -43,21 +52,13 @@ export class BlitzortungHistoryChart extends LitElement {
     this._redrawTimer = undefined;
   }
 
-  private _processHistoryData(historyData: Array<{ timestamp: number; value: number }>): number[] {
-    const period = this.config.period ?? '1h';
-    let bucketDurationMinutes: number;
-    let numBuckets: number;
+  private get _periodBars() {
+    return PERIOD_BARS[this.config.period ?? '1h'] ?? PERIOD_BARS['1h'];
+  }
 
-    if (period === '15m') {
-      bucketDurationMinutes = 3;
-      numBuckets = 5;
-    } else if (period === '30m') {
-      bucketDurationMinutes = 5;
-      numBuckets = 6;
-    } else {
-      bucketDurationMinutes = 10;
-      numBuckets = 6;
-    }
+  private _processHistoryData(historyData: Array<{ timestamp: number; value: number }>): number[] {
+    const { minutes, colors } = this._periodBars;
+    const numBuckets = colors.length;
 
     if (historyData.length < 2) {
       return Array(numBuckets).fill(0);
@@ -80,9 +81,9 @@ export class BlitzortungHistoryChart extends LitElement {
     const buckets = Array(numBuckets).fill(0);
     for (const delta of deltas) {
       const ageMinutes = (now - delta.timestamp) / (60 * 1000);
-      if (ageMinutes < bucketDurationMinutes * buckets.length) {
+      if (ageMinutes < minutes * numBuckets) {
         // A strike stamped slightly in the future (browser clock behind HA) belongs to the newest bucket.
-        const bucketIndex = Math.max(0, Math.floor(ageMinutes / bucketDurationMinutes));
+        const bucketIndex = Math.max(0, Math.floor(ageMinutes / minutes));
         buckets[bucketIndex] += delta.count;
       }
     }
@@ -100,32 +101,15 @@ export class BlitzortungHistoryChart extends LitElement {
     if (!this.config || !this.hass) return;
     const width = this.clientWidth || HISTORY_CHART_WIDTH;
     const height = this.clientHeight || HISTORY_CHART_HEIGHT;
+    const { minutes, colors, sample } = this._periodBars;
+    const barColor = this.config.history_chart_bar_color;
     let buckets = this._processHistoryData(this.historyData);
+    let defaultColors = colors;
+    let xAxisLabels = colors.map((_, i) => `-${(i + 1) * minutes}`);
 
     // Use sample data for editor preview if no real data is available
     if (this.editMode && !buckets.some((c) => c > 0)) {
-      if (this.config.period === '15m') {
-        buckets = [2, 1, 4, 1, 2];
-      } else if (this.config.period === '30m') {
-        buckets = [1, 2, 4, 1, 2, 1];
-      } else {
-        buckets = [1, 2, 4, 1, 2, 1];
-      }
-    }
-
-    const period = this.config.period ?? '1h';
-    const barColor = this.config.history_chart_bar_color;
-    let defaultColors: string[];
-    let xAxisLabels: string[];
-    if (period === '15m') {
-      xAxisLabels = ['-3', '-6', '-9', '-12', '-15'];
-      defaultColors = ['#8B0000', '#D22B2B', '#FF7F00', '#FFD700', '#CCCCCC'];
-    } else if (period === '30m') {
-      xAxisLabels = ['-5', '-10', '-15', '-20', '-25', '-30'];
-      defaultColors = ['#8B0000', '#B22222', '#D22B2B', '#FF7F00', '#FFD700', '#CCCCCC'];
-    } else {
-      xAxisLabels = ['-10', '-20', '-30', '-40', '-50', '-60'];
-      defaultColors = ['#8B0000', '#B22222', '#D22B2B', '#FF7F00', '#FFD700', '#CCCCCC'];
+      buckets = sample;
     }
 
     if (this.config.invert_history_direction) {

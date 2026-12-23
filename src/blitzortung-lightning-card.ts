@@ -23,6 +23,7 @@ import {
   convertDistance,
   convertToKm,
   entityDisplayName,
+  fireEvent,
   formatEntityNumber,
   formatNumber,
   layoutFromSectionOrder,
@@ -62,11 +63,16 @@ export class BlitzortungLightningCard extends LitElement {
 
   private _cardJustConnected = false;
   private _last90DayFetchAt = 0;
+  private _noStrikesShown = false;
   private _lastHistoryFetchAt = 0;
+  // The entity and period the history was last fetched for; undefined while the tile is not placed.
+  private _historyKey: string | undefined;
   private _historyFetchTimer: number | undefined;
   private _historyRequestSeq = 0;
   private _historyAppliedSeq = 0;
   private _contentResizeObserver: ResizeObserver | undefined;
+  private _alignedContent: Element | null | undefined;
+  private _alignedTileCount = 0;
 
   public setConfig(rawConfig: Record<string, unknown>): void {
     if (!rawConfig) {
@@ -106,6 +112,7 @@ export class BlitzortungLightningCard extends LitElement {
     this._historyFetchTimer = undefined;
     this._contentResizeObserver?.disconnect();
     this._contentResizeObserver = undefined;
+    this._alignedContent = undefined;
   }
 
   /**
@@ -230,7 +237,7 @@ export class BlitzortungLightningCard extends LitElement {
   }
 
   protected willUpdate(changedProperties: Map<string | number | symbol, unknown>): void {
-    if (!this._config) return;
+    if (!this._config || !this.hass) return;
 
     const hassChanged = changedProperties.has('hass');
     const configChanged = changedProperties.has('_config');
@@ -242,7 +249,7 @@ export class BlitzortungLightningCard extends LitElement {
     }
 
     // Synchronous, so the render that follows already uses the new strikes (no second render).
-    if ((hassChanged || configChanged) && this.hass) {
+    if (hassChanged || configChanged) {
       this._strikes = this._getRecentStrikes();
     }
 
@@ -521,16 +528,7 @@ export class BlitzortungLightningCard extends LitElement {
 
     try {
       type StatisticsResponse = {
-        [statistic_id: string]: Array<{
-          start: number;
-          end: number;
-          mean?: number;
-          min?: number;
-          max?: number;
-          last_reset?: number;
-          state?: number;
-          sum?: number;
-        }>;
+        [statistic_id: string]: Array<{ start: number; end: number; change?: number | null; state?: number | null }>;
       };
       const statisticsData = await this.hass.callWS<StatisticsResponse>({
         type: 'recorder/statistics_during_period',
@@ -538,49 +536,26 @@ export class BlitzortungLightningCard extends LitElement {
         end_time: now.toISOString(),
         statistic_ids: [counterEntityId],
         period: 'hour', // Aggregate data per hour
-        types: ['max', 'state'], // Get max value for counter, and state for timestamp
+        types: ['change', 'state'], // Strikes within the hour, and the counter at its end
       });
 
       let latestStrikeTime: Date | null = null;
-      let maxStrikeTotal: number | null = null;
+      let strikeTotal: number | null = null;
 
-      if (statisticsData) {
-        const counterData = statisticsData[counterEntityId] ?? [];
-
-        let latestTs = 0;
-        let lastNonZeroIdx = -1;
-
-        // 1. Find the latest strike time by iterating backwards.
-        for (let i = counterData.length - 1; i >= 0; i--) {
-          const dp = counterData[i];
-          const val = dp.max ?? dp.state;
-          if (val !== undefined && !isNaN(val) && val > 0) {
-            lastNonZeroIdx = i;
-            latestTs = dp.start;
-            break;
-          }
-        }
-
-        if (lastNonZeroIdx !== -1) {
-          latestStrikeTime = new Date(latestTs);
-
-          // 2. Find the maximum strike total of the most recent storm.
-          // We iterate backwards from the last activity until we find a zero or missing value.
-          let stormMax = 0;
-          for (let i = lastNonZeroIdx; i >= 0; i--) {
-            const dp = counterData[i];
-            const val = dp.max ?? dp.state;
-            if (val === undefined || isNaN(val) || val === 0) {
-              break; // End of the latest storm
-            }
-            if (val > stormMax) {
-              stormMax = val;
-            }
-          }
-          maxStrikeTotal = stormMax;
+      // The last hour with strikes, by `change`: the counter itself keeps its value for hours after
+      // the last strike, or is already back at 0 when the hour ends, depending on the integration's
+      // time window.
+      const counterData = statisticsData?.[counterEntityId] ?? [];
+      for (let i = counterData.length - 1; i >= 0; i--) {
+        const { start, change, state } = counterData[i];
+        if (change && change > 0) {
+          latestStrikeTime = new Date(start);
+          // A counter already reset by the end of the hour had reached this much before that.
+          strikeTotal = state || (counterData[i - 1]?.state ?? 0) + change;
+          break;
         }
       }
-      this._lastStrikeInformation = { time: latestStrikeTime, total: maxStrikeTotal };
+      this._lastStrikeInformation = { time: latestStrikeTime, total: strikeTotal };
     } catch (err) {
       console.warn('[Blitzortung Card] Failed to update strike info', err);
       this._lastStrikeInformation = { time: null, total: null };
@@ -591,12 +566,7 @@ export class BlitzortungLightningCard extends LitElement {
     e.stopPropagation();
     const entityId = (e.currentTarget as SVGElement)?.dataset.entityId;
     if (entityId) {
-      const event = new CustomEvent('hass-more-info', {
-        bubbles: true,
-        composed: true,
-        detail: { entityId },
-      });
-      this.dispatchEvent(event);
+      fireEvent(this, 'hass-more-info', { entityId });
     }
   }
 
@@ -652,53 +622,51 @@ export class BlitzortungLightningCard extends LitElement {
   updated(changedProperties: Map<string | number | symbol, unknown>): void {
     super.updated(changedProperties);
 
-    const content = this.shadowRoot?.querySelector('.card-content');
-    if (content && typeof ResizeObserver !== 'undefined' && !this._contentResizeObserver) {
-      this._contentResizeObserver = new ResizeObserver(this._alignSquareTiles);
-      this._contentResizeObserver.observe(content);
-    }
-    this._alignSquareTiles();
-
-    if (!this._config) {
+    if (!this._config || !this.hass) {
       return;
-    }
-
-    const isInitialLoad = this._cardJustConnected;
-    if (isInitialLoad) {
-      this._cardJustConnected = false; // Reset the flag after the first update cycle.
     }
 
     const configChanged = changedProperties.has('_config');
     const hassChanged = changedProperties.has('hass');
-    const oldHass = changedProperties.get('hass') as HomeAssistant | undefined;
 
-    const sampleStrikesChanged = this._editMode && changedProperties.has('_displayedSampleStrikes');
-    const shouldUpdateVisuals = hassChanged || configChanged || sampleStrikesChanged;
+    // The observer covers every resize, but tiles that come or go can move the others to another
+    // column without resizing the grid. Not on every update: aligning forces a layout.
+    const content = this.shadowRoot?.querySelector('.card-content');
+    const tileCount = content?.childElementCount ?? 0;
+    if (configChanged || content !== this._alignedContent || tileCount !== this._alignedTileCount) {
+      if (content && content !== this._alignedContent && typeof ResizeObserver !== 'undefined') {
+        this._contentResizeObserver?.disconnect();
+        this._contentResizeObserver = new ResizeObserver(this._alignSquareTiles);
+        this._contentResizeObserver.observe(content);
+      }
+      this._alignedContent = content;
+      this._alignedTileCount = tileCount;
+      this._alignSquareTiles();
+    }
 
-    // If visuals need updating, re-render things.
-    if (shouldUpdateVisuals) {
-      // Refetch the 90-day statistics on config change or after a throttle interval. Not per
-      // counter change: in a storm that is every strike, and the result only shows once it is over.
+    const isInitialLoad = this._cardJustConnected;
+    this._cardJustConnected = false;
+
+    // The 90-day statistics only show in the "no strikes" message, so they are queried when it
+    // appears and, while it stays, on a config change or after a throttle interval.
+    if (hassChanged || configChanged) {
+      const justAppeared = !this._noStrikesShown;
+      this._noStrikesShown = !this._hasContentToShow();
       const throttleElapsed = Date.now() - this._last90DayFetchAt >= STATS_REFRESH_INTERVAL_MS;
-      if (configChanged || (hassChanged && throttleElapsed)) {
+      if (this._noStrikesShown && (justAppeared || configChanged || throttleElapsed)) {
         this._fetch90DayStrikeInfo();
       }
     }
-    // History chart logic
-    if (this._config && this._isPlaced('history')) {
-      const oldConfig = changedProperties.get('_config') as BlitzortungCardConfig | undefined;
+
+    // Fetch history on initial load, when the tile, its entity or its period changes, or when a
+    // new strike is detected.
+    const historyKey = this._isPlaced('history') ? `${this._config.counter_entity}|${this._periodMs}` : undefined;
+    if (historyKey !== undefined) {
+      const oldHass = changedProperties.get('hass') as HomeAssistant | undefined;
       const oldCount = oldHass?.states[this._config.counter_entity]?.state;
       const newCount = this.hass.states[this._config.counter_entity]?.state;
 
-      // Fetch history on initial load, on relevant config changes, or when a new strike is detected.
-
-      const needsHistoryFetch =
-        isInitialLoad ||
-        (configChanged &&
-          oldConfig &&
-          (oldConfig.period !== this._config.period || oldConfig.counter_entity !== this._config.counter_entity));
-
-      if (needsHistoryFetch) {
+      if (isInitialLoad || historyKey !== this._historyKey) {
         this._refreshHistory();
       } else if (oldHass && oldCount !== newCount && this._historyFetchTimer === undefined) {
         // A new strike: refetch at most once per interval, trailing, so the last strike still shows.
@@ -709,6 +677,7 @@ export class BlitzortungLightningCard extends LitElement {
         }, wait);
       }
     }
+    this._historyKey = historyKey;
   }
 
   private _refreshHistory(): void {

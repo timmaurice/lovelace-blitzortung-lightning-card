@@ -6,7 +6,7 @@ import maplibreCss from 'maplibre-gl/dist/maplibre-gl.css';
 import mapStyles from '../styles/map-styles.scss';
 import { BlitzortungCardConfig, HomeAssistant, MapTileSource, Strike } from '../types';
 import { localize } from '../localize';
-import { entityDisplayName, periodToMs } from '../utils';
+import { entityDisplayName, fireEvent, periodToMs } from '../utils';
 import { installMapLibreWorker } from '../maplibre-worker';
 
 type PersonLocation = { entityId: string; lat: number; lon: number; name: string; picture?: string };
@@ -137,6 +137,8 @@ export class BlitzortungMap extends LitElement {
   private _programmaticMapChange = false;
   private _programmaticChangeSettleTimer: number | undefined;
   private _hasAutoZoomedOnce = false;
+  // The bounds and container size auto-zoom last fitted; cleared to force a refit.
+  private _fittedView: string | undefined;
   private _recenterButton: HTMLAnchorElement | undefined;
   private _mapTools: MapToolsControl | undefined;
   private _resizeObserver: ResizeObserver | null = null;
@@ -202,15 +204,15 @@ export class BlitzortungMap extends LitElement {
   }
 
   private _showTooltip(event: MouseEvent, strike: Strike): void {
-    this.dispatchEvent(new CustomEvent('show-tooltip', { detail: { event, strike }, bubbles: true, composed: true }));
+    fireEvent(this, 'show-tooltip', { event, strike });
   }
 
   private _moveTooltip(event: MouseEvent): void {
-    this.dispatchEvent(new CustomEvent('move-tooltip', { detail: { event }, bubbles: true, composed: true }));
+    fireEvent(this, 'move-tooltip', { event });
   }
 
   private _hideTooltip(): void {
-    this.dispatchEvent(new CustomEvent('hide-tooltip', { bubbles: true, composed: true }));
+    fireEvent(this, 'hide-tooltip');
   }
 
   connectedCallback(): void {
@@ -286,6 +288,7 @@ export class BlitzortungMap extends LitElement {
           // editor's live preview reflects the change without waiting for a new strike.
           this._userInteractedWithMap = false;
           this._hasAutoZoomedOnce = false;
+          this._fittedView = undefined;
           this._updateMapMarkers();
           this._updateRecenterButtonState();
         }
@@ -315,6 +318,16 @@ export class BlitzortungMap extends LitElement {
 
     const northEast = bounds.getNorthEast();
     const southWest = bounds.getSouthWest();
+
+    // Every `hass` update and every hover on a strike ends up here. Refitting an unchanged view
+    // would close the open tooltip and swallow a drag that has just started.
+    const { clientWidth, clientHeight } = this._map.getContainer();
+    const view = JSON.stringify([northEast, southWest, clientWidth, clientHeight]);
+    if (view === this._fittedView) {
+      return;
+    }
+    this._fittedView = view;
+
     const isRealBounds = !bounds.isEmpty() && (northEast.lng !== southWest.lng || northEast.lat !== southWest.lat);
 
     // First fit snaps directly instead of flying in from the initial view.
@@ -552,6 +565,8 @@ export class BlitzortungMap extends LitElement {
     // Remove old markers
     this._strikeMarkers.forEach((marker, id) => {
       if (!newStrikeIds.has(id)) {
+        // Removing an element under the mouse fires no `mouseleave`.
+        if (marker.getElement().matches(':hover')) this._hideTooltip();
         marker.remove();
         this._strikeMarkers.delete(id);
       }
@@ -671,6 +686,7 @@ export class BlitzortungMap extends LitElement {
       this._mapTools = undefined;
       this._userInteractedWithMap = false;
       this._hasAutoZoomedOnce = false;
+      this._fittedView = undefined;
     }
   }
 
@@ -972,6 +988,7 @@ export class BlitzortungMap extends LitElement {
       const toolsControl = new MapToolsControl(
         () => {
           this._userInteractedWithMap = false;
+          this._fittedView = undefined;
           // With auto-zoom on, _updateMapMarkers refits the strikes; with it off, nothing does.
           if (!this._autoZoomEnabled) {
             this._resetView();
@@ -993,6 +1010,7 @@ export class BlitzortungMap extends LitElement {
           if (this._map) {
             this._beginProgrammaticMapChange();
             this._map.resize();
+            this._updateMapMarkers();
           }
         });
         this._resizeObserver.observe(mapContainer);

@@ -24,20 +24,20 @@ const { maplibreMock, mapInstanceMock, createMarkerInstanceMock, controlElements
   // Mimics `_autoZoomMap`'s isEmpty/NE/SW checks closely enough for `new maplibregl.LngLatBounds()`.
   class MockLngLatBounds {
     static extendCalls: [number, number][] = [];
-    private _extended = false;
+    private _points: [number, number][] = [];
     extend(lngLat: [number, number]) {
-      this._extended = true;
+      this._points.push(lngLat);
       MockLngLatBounds.extendCalls.push(lngLat);
       return this;
     }
     isEmpty() {
-      return !this._extended;
+      return this._points.length === 0;
     }
     getNorthEast() {
-      return this._extended ? { lng: 1, lat: 1 } : { lng: 0, lat: 0 };
+      return { lng: Math.max(...this._points.map((p) => p[0])), lat: Math.max(...this._points.map((p) => p[1])) };
     }
     getSouthWest() {
-      return { lng: 0, lat: 0 };
+      return { lng: Math.min(...this._points.map((p) => p[0])), lat: Math.min(...this._points.map((p) => p[1])) };
     }
   }
 
@@ -326,6 +326,18 @@ describe('blitzortung-lightning-card', () => {
 
     // Test case for the scenario where there are no recent lightning strikes.
     // It verifies that the "No strikes" message is displayed.
+    it('waits for hass when it is connected with only a config', async () => {
+      const el = document.createElement('blitzortung-lightning-card') as BlitzortungLightningCard;
+      el.setConfig(mockConfig);
+      document.body.appendChild(el);
+      await expect(el.updateComplete).resolves.toBe(true);
+
+      el.hass = mockHass;
+      await el.updateComplete;
+      expect(el.shadowRoot?.querySelector('blitzortung-compass')).not.toBeNull();
+      el.remove();
+    });
+
     it('displays "No strikes" message when there are no strikes and not in edit mode', async () => {
       card.hass = noStrikeHass;
       await card.updateComplete;
@@ -1109,7 +1121,7 @@ describe('blitzortung-lightning-card', () => {
       ).length;
 
     it('queries the statistics once when the card is added, and not again on a quick reconnect', async () => {
-      const hass = { ...mockHass, callWS: vi.fn().mockResolvedValue({}) } as HomeAssistant;
+      const hass = { ...noStrikeHass, callWS: vi.fn().mockResolvedValue({}) } as HomeAssistant;
       const el = document.createElement('blitzortung-lightning-card') as BlitzortungLightningCard;
       el.setConfig(mockConfig);
       el.hass = hass;
@@ -1126,22 +1138,55 @@ describe('blitzortung-lightning-card', () => {
       el.remove();
     });
 
-    it('reports the last storm and its peak from the hourly statistics', async () => {
-      const hour = 60 * 60 * 1000;
-      const t = Date.UTC(2026, 11, 1, 12);
-      // An older storm (peak 9), a gap, then the last storm (peak 5) ending in its last hour.
-      const rows = [3, 9, 0, 2, 5, 4, 0].map((max, i) => ({ start: t + i * hour, end: t + (i + 1) * hour, max }));
-      card.hass = {
-        ...mockHass,
-        callWS: vi.fn().mockResolvedValue({ [mockConfig.counter_entity]: rows }),
-      } as HomeAssistant;
-      await card['_fetch90DayStrikeInfo']();
+    // The rows Home Assistant returns for the integration's counter, which counts up and drops back
+    // to 0 once nothing has struck for its time window.
+    it.each([
+      // Strikes in hours 0-1, window 2 h: the counter still reads 7 through hour 2.
+      { name: 'stays up after the last strike', change: [3, 4, 0, 0], state: [3, 7, 7, 0], hour: 1, total: 7 },
+      // Window under an hour: counted and reset between two hourly rows.
+      { name: 'is back at 0 within the hour', change: [0, 6, 0], state: [0, 0, 0], hour: 1, total: 6 },
+      { name: 'is reset in the hour of the last strike', change: [5, 2, 0], state: [5, 0, 0], hour: 1, total: 7 },
+      { name: 'had an older, bigger storm', change: [9, 0, 2, 3], state: [9, 0, 2, 5], hour: 3, total: 5 },
+    ])(
+      'reports the hour and total of the last storm when the counter $name',
+      async ({ change, state, hour, total }) => {
+        const hourMs = 60 * 60 * 1000;
+        const t = Date.UTC(2026, 11, 1, 12);
+        const rows = change.map((c, i) => ({
+          start: t + i * hourMs,
+          end: t + (i + 1) * hourMs,
+          change: c,
+          state: state[i],
+        }));
+        card.hass = {
+          ...mockHass,
+          callWS: vi.fn().mockResolvedValue({ [mockConfig.counter_entity]: rows }),
+        } as HomeAssistant;
+        await card['_fetch90DayStrikeInfo']();
 
-      expect(card['_lastStrikeInformation']).toEqual({ time: new Date(t + 5 * hour), total: 5 });
+        expect(card['_lastStrikeInformation']).toEqual({ time: new Date(t + hour * hourMs), total });
+      },
+    );
+
+    it('queries the statistics only once the "no strikes" message appears', async () => {
+      const callWS = vi.fn().mockResolvedValue({});
+      const active = { ...mockHass, callWS } as HomeAssistant;
+      const el = await fixture<BlitzortungLightningCard>(
+        html`<blitzortung-lightning-card .hass=${active}></blitzortung-lightning-card>`,
+      );
+      el.setConfig(mockConfig);
+      await el.updateComplete;
+      expect(el.shadowRoot?.querySelector('.no-strikes-message')).toBeNull();
+      expect(statsCalls(active)).toBe(0);
+
+      el.hass = { ...noStrikeHass, callWS } as HomeAssistant;
+      await el.updateComplete;
+      expect(el.shadowRoot?.querySelector('.no-strikes-message')).not.toBeNull();
+      expect(statsCalls(active)).toBe(1);
     });
 
     it('does not query statistics for unrelated entity updates', async () => {
-      const base = { ...mockHass, callWS: vi.fn().mockResolvedValue({}) } as HomeAssistant;
+      const base = { ...noStrikeHass, callWS: vi.fn().mockResolvedValue({}) } as HomeAssistant;
       card.hass = base;
       await card.updateComplete;
       const before = statsCalls(base);
@@ -1275,6 +1320,20 @@ describe('blitzortung-lightning-card', () => {
       await new Promise((r) => setTimeout(r));
 
       expect(card['_historyData'].map((d) => d.value)).toEqual([2]);
+    });
+
+    it('fetches history when the tile is added to a card that started without it', async () => {
+      const callApi = vi.fn().mockResolvedValue([[]]);
+      const el = await fixture<BlitzortungLightningCard>(
+        html`<blitzortung-lightning-card .hass=${{ ...mockHass, callApi }}></blitzortung-lightning-card>`,
+      );
+      el.setConfig({ ...mockConfig, card_layout: [{ compass: { width: 'full' } }] });
+      await el.updateComplete;
+      expect(callApi).not.toHaveBeenCalled();
+
+      el.setConfig({ ...mockConfig, card_layout: [{ compass: { width: 'full' } }, { history: { width: 'full' } }] });
+      await el.updateComplete;
+      expect(callApi).toHaveBeenCalledOnce();
     });
 
     it('fetches history when period changes', async () => {
@@ -2303,6 +2362,35 @@ describe('blitzortung-lightning-card', () => {
         expect(maplibreMock.Map.mock.calls[0][0].zoom).to.equal(8);
       });
 
+      // A refit closes the open strike tooltip and swallows a drag that has just started.
+      it('refits for a strike outside the view, but not when the strikes did not change', async () => {
+        const map = await setupFreshMapComponent({ ...mockConfig });
+        const freshCard = (map.getRootNode() as ShadowRoot).host as BlitzortungLightningCard;
+        const update = async (extra: HomeAssistant['states']) => {
+          freshCard.hass = { ...mockHass, states: { ...mockHass.states, ...extra } };
+          await freshCard.updateComplete;
+          await map.updateComplete;
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        };
+        await waitUntil(() => mapInstanceMock.fitBounds.mock.calls.length > 0, 'Map never fit to the strikes');
+        mapInstanceMock.fitBounds.mockClear();
+
+        for (const state of ['1', '2', '3']) {
+          await update({ 'sensor.power': { entity_id: 'sensor.power', state, attributes: {} } });
+        }
+        expect(mapInstanceMock.fitBounds).not.toHaveBeenCalled();
+
+        const strike = mockHass.states['geo_location.lightning_strike_1'];
+        await update({
+          'geo_location.lightning_strike_9': {
+            ...strike,
+            entity_id: 'geo_location.lightning_strike_9',
+            attributes: { ...strike.attributes, latitude: 52.0 },
+          },
+        });
+        expect(mapInstanceMock.fitBounds).toHaveBeenCalledOnce();
+      });
+
       // `map_zoom` is not exclusive to auto-zoom off: it seeds the opening camera either way,
       // and the map keeps it whenever the strike bounds are degenerate (the usual no-strike day).
       it('opens at map_zoom with auto-zoom on as well', async () => {
@@ -2600,7 +2688,9 @@ describe('blitzortung-lightning-card', () => {
         ...noStrikeHass,
         language: 'de',
         callWS: vi.fn().mockResolvedValue({
-          'sensor.blitzortung_lightning_counter': [{ start: now - 60 * 60 * 1000, end: now, max: 1234 }],
+          'sensor.blitzortung_lightning_counter': [
+            { start: now - 60 * 60 * 1000, end: now, change: 1234, state: 1234 },
+          ],
         }),
       };
       card.setConfig({ ...mockConfig });
@@ -2726,11 +2816,28 @@ describe('blitzortung-lightning-card', () => {
       at(card.shadowRoot!.querySelector('.radar-chart')!, 140, 220);
       at(card.shadowRoot!.querySelector('blitzortung-compass')!, 640, 220);
 
-      card.requestUpdate();
+      card.setConfig({ ...card['_config'], always_show_full_card: true });
       await card.updateComplete;
 
       expect((card.shadowRoot!.querySelector('.radar-chart') as HTMLElement).dataset.column).to.equal('left');
       expect((card.shadowRoot!.querySelector('blitzortung-compass') as HTMLElement).dataset.column).to.equal('right');
+    });
+
+    it('measures the tiles when one appears, but not on every Home Assistant update', async () => {
+      card['_historyData'] = [];
+      await card.updateComplete;
+      const measure = vi.spyOn(card.shadowRoot!.querySelector('.card-content')!, 'getBoundingClientRect');
+
+      card.hass = { ...mockHass };
+      await card.updateComplete;
+      expect(measure).not.toHaveBeenCalled();
+
+      card['_historyData'] = [
+        { timestamp: 1, value: 1 },
+        { timestamp: 2, value: 2 },
+      ];
+      await card.updateComplete;
+      expect(measure).toHaveBeenCalledOnce();
     });
 
     it('gives a compass whose radar was switched off with show_radar the full width', async () => {
@@ -3043,6 +3150,18 @@ describe('blitzortung-lightning-card-editor', () => {
 
   // `ha-entities-picker` ships in the `ha-selector-entity` chunk, which only loads when an
   // entity selector renders; a hidden `ha-selector` triggers that import.
+  it('names the colour field in the labels of its picker and clear button, in the UI language', async () => {
+    const editor = await setupEditor();
+    editor.hass = { ...mockHass, language: 'de' };
+    await editor.updateComplete;
+
+    const wrapper = editor.shadowRoot!.querySelector('[data-config-value="grid_color"]')!;
+    expect(wrapper.querySelector('.color-preview')?.getAttribute('aria-label')).to.equal(
+      'Farbauswahl für Radar Gitterfarbe (Optional) öffnen oder schließen',
+    );
+    expect(wrapper.querySelector('.clear-button')?.getAttribute('title')).to.equal('Farbe entfernen');
+  });
+
   describe('map_person_entities field', () => {
     it('renders the hidden selector, and no hint, while the picker is undefined', async () => {
       expect(customElements.get('ha-entities-picker'), 'test assumes the picker starts undefined').toBeUndefined();
