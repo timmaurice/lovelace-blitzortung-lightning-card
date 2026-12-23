@@ -6,7 +6,7 @@ import maplibreCss from 'maplibre-gl/dist/maplibre-gl.css';
 import mapStyles from '../styles/map-styles.scss';
 import { BlitzortungCardConfig, HomeAssistant, MapTileSource, Strike } from '../types';
 import { localize } from '../localize';
-import { entityDisplayName, periodToMs } from '../utils';
+import { entityDisplayName, fireEvent, periodToMs } from '../utils';
 import { installMapLibreWorker } from '../maplibre-worker';
 
 type PersonLocation = { entityId: string; lat: number; lon: number; name: string; picture?: string };
@@ -204,15 +204,15 @@ export class BlitzortungMap extends LitElement {
   }
 
   private _showTooltip(event: MouseEvent, strike: Strike): void {
-    this.dispatchEvent(new CustomEvent('show-tooltip', { detail: { event, strike }, bubbles: true, composed: true }));
+    fireEvent(this, 'show-tooltip', { event, strike });
   }
 
   private _moveTooltip(event: MouseEvent): void {
-    this.dispatchEvent(new CustomEvent('move-tooltip', { detail: { event }, bubbles: true, composed: true }));
+    fireEvent(this, 'move-tooltip', { event });
   }
 
   private _hideTooltip(): void {
-    this.dispatchEvent(new CustomEvent('hide-tooltip', { bubbles: true, composed: true }));
+    fireEvent(this, 'hide-tooltip');
   }
 
   connectedCallback(): void {

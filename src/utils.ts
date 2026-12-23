@@ -4,6 +4,11 @@ import { localize, resolveLanguage } from './localize';
 export const LAYOUT_COMPONENTS: readonly LayoutComponent[] = ['compass', 'radar', 'history', 'map'];
 export const MAX_MAP_SPAN = 3;
 
+/** Dispatches an event that crosses shadow roots, as Home Assistant and the card itself listen for. */
+export function fireEvent(target: EventTarget, type: string, detail?: unknown): void {
+  target.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true }));
+}
+
 /** Wraps a click handler so Enter and Space trigger it too, for elements that are not native buttons. */
 export const activateOnKey =
   <E extends Event>(handler: (e: E) => void) =>
@@ -187,6 +192,11 @@ export function convertDistance(km: number, unit: string): number {
   return unit === 'mi' ? km / KM_PER_MILE : km;
 }
 
+/** The time window a `period` covers, in milliseconds. Radar, map and history all use it. */
+export function periodToMs(period: BlitzortungCardConfig['period']): number {
+  return (period === '15m' ? 15 : period === '30m' ? 30 : 60) * 60 * 1000;
+}
+
 /**
  * The inverse of {@link convertDistance}: converts a distance expressed in `unit` back to
  * kilometers. Used to turn a user-entered distance (e.g. a mile-denominated radius) back into
@@ -195,11 +205,6 @@ export function convertDistance(km: number, unit: string): number {
  * @param unit The unit `distance` is expressed in (e.g. 'km', 'mi').
  * @returns The distance in kilometers.
  */
-/** The time window a `period` covers, in milliseconds. Radar, map and history all use it. */
-export function periodToMs(period: BlitzortungCardConfig['period']): number {
-  return (period === '15m' ? 15 : period === '30m' ? 30 : 60) * 60 * 1000;
-}
-
 export function convertToKm(distance: number, unit: string): number {
   return unit === 'mi' ? distance * KM_PER_MILE : distance;
 }

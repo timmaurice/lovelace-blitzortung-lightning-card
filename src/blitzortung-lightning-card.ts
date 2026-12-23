@@ -23,6 +23,7 @@ import {
   convertDistance,
   convertToKm,
   entityDisplayName,
+  fireEvent,
   formatEntityNumber,
   formatNumber,
   layoutFromSectionOrder,
@@ -565,12 +566,7 @@ export class BlitzortungLightningCard extends LitElement {
     e.stopPropagation();
     const entityId = (e.currentTarget as SVGElement)?.dataset.entityId;
     if (entityId) {
-      const event = new CustomEvent('hass-more-info', {
-        bubbles: true,
-        composed: true,
-        detail: { entityId },
-      });
-      this.dispatchEvent(event);
+      fireEvent(this, 'hass-more-info', { entityId });
     }
   }
 

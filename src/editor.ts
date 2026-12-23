@@ -18,6 +18,7 @@ import {
   MAX_MAP_SPAN,
   activateOnKey,
   convertToKm,
+  fireEvent,
   formatNumber,
   isDefaultLayout,
   layoutFromSectionOrder,
@@ -453,12 +454,7 @@ class BlitzortungLightningCardEditor extends LitElement implements LovelaceCardE
 
   private _fireConfigChanged(config: BlitzortungCardConfig): void {
     this._config = config;
-    const event = new CustomEvent('config-changed', {
-      detail: { config },
-      bubbles: true,
-      composed: true,
-    });
-    this.dispatchEvent(event);
+    fireEvent(this, 'config-changed', { config });
   }
 
   private _renderField(fieldConfig: {

@@ -4,7 +4,7 @@ import { scaleLinear, scalePow } from 'd3-scale';
 import { select } from 'd3-selection';
 import { BlitzortungCardConfig, HomeAssistant, Strike } from '../types';
 import { localize } from '../localize';
-import { convertToKm, formatNumber } from '../utils';
+import { convertToKm, fireEvent, formatNumber } from '../utils';
 
 // Formats a ring distance, dropping a trailing `.0` for integers and using the decimal
 // separator of the locale Home Assistant runs in. The unit is appended only for the outermost
@@ -31,15 +31,15 @@ export class BlitzortungRadarChart extends LitElement {
   @property({ type: String }) public distanceUnit!: string;
 
   private _showTooltip(event: MouseEvent, strike: Strike): void {
-    this.dispatchEvent(new CustomEvent('show-tooltip', { detail: { event, strike }, bubbles: true, composed: true }));
+    fireEvent(this, 'show-tooltip', { event, strike });
   }
 
   private _moveTooltip(event: MouseEvent): void {
-    this.dispatchEvent(new CustomEvent('move-tooltip', { detail: { event }, bubbles: true, composed: true }));
+    fireEvent(this, 'move-tooltip', { event });
   }
 
   private _hideTooltip(): void {
-    this.dispatchEvent(new CustomEvent('hide-tooltip', { bubbles: true, composed: true }));
+    fireEvent(this, 'hide-tooltip');
   }
 
   protected updated(changedProperties: Map<string | number | symbol, unknown>): void {
