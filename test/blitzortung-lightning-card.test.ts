@@ -1138,18 +1138,51 @@ describe('blitzortung-lightning-card', () => {
       el.remove();
     });
 
-    it('reports the last storm and its peak from the hourly statistics', async () => {
-      const hour = 60 * 60 * 1000;
-      const t = Date.UTC(2026, 11, 1, 12);
-      // An older storm (peak 9), a gap, then the last storm (peak 5) ending in its last hour.
-      const rows = [3, 9, 0, 2, 5, 4, 0].map((max, i) => ({ start: t + i * hour, end: t + (i + 1) * hour, max }));
-      card.hass = {
-        ...mockHass,
-        callWS: vi.fn().mockResolvedValue({ [mockConfig.counter_entity]: rows }),
-      } as HomeAssistant;
-      await card['_fetch90DayStrikeInfo']();
+    // The rows Home Assistant returns for the integration's counter, which counts up and drops back
+    // to 0 once nothing has struck for its time window.
+    it.each([
+      // Strikes in hours 0-1, window 2 h: the counter still reads 7 through hour 2.
+      { name: 'stays up after the last strike', change: [3, 4, 0, 0], state: [3, 7, 7, 0], hour: 1, total: 7 },
+      // Window under an hour: counted and reset between two hourly rows.
+      { name: 'is back at 0 within the hour', change: [0, 6, 0], state: [0, 0, 0], hour: 1, total: 6 },
+      { name: 'is reset in the hour of the last strike', change: [5, 2, 0], state: [5, 0, 0], hour: 1, total: 7 },
+      { name: 'had an older, bigger storm', change: [9, 0, 2, 3], state: [9, 0, 2, 5], hour: 3, total: 5 },
+    ])(
+      'reports the hour and total of the last storm when the counter $name',
+      async ({ change, state, hour, total }) => {
+        const hourMs = 60 * 60 * 1000;
+        const t = Date.UTC(2026, 11, 1, 12);
+        const rows = change.map((c, i) => ({
+          start: t + i * hourMs,
+          end: t + (i + 1) * hourMs,
+          change: c,
+          state: state[i],
+        }));
+        card.hass = {
+          ...mockHass,
+          callWS: vi.fn().mockResolvedValue({ [mockConfig.counter_entity]: rows }),
+        } as HomeAssistant;
+        await card['_fetch90DayStrikeInfo']();
 
-      expect(card['_lastStrikeInformation']).toEqual({ time: new Date(t + 5 * hour), total: 5 });
+        expect(card['_lastStrikeInformation']).toEqual({ time: new Date(t + hour * hourMs), total });
+      },
+    );
+
+    it('queries the statistics only once the "no strikes" message appears', async () => {
+      const callWS = vi.fn().mockResolvedValue({});
+      const active = { ...mockHass, callWS } as HomeAssistant;
+      const el = await fixture<BlitzortungLightningCard>(
+        html`<blitzortung-lightning-card .hass=${active}></blitzortung-lightning-card>`,
+      );
+      el.setConfig(mockConfig);
+      await el.updateComplete;
+      expect(el.shadowRoot?.querySelector('.no-strikes-message')).toBeNull();
+      expect(statsCalls(active)).toBe(0);
+
+      el.hass = { ...noStrikeHass, callWS } as HomeAssistant;
+      await el.updateComplete;
+      expect(el.shadowRoot?.querySelector('.no-strikes-message')).not.toBeNull();
+      expect(statsCalls(active)).toBe(1);
     });
 
     it('does not query statistics for unrelated entity updates', async () => {
@@ -2655,7 +2688,9 @@ describe('blitzortung-lightning-card', () => {
         ...noStrikeHass,
         language: 'de',
         callWS: vi.fn().mockResolvedValue({
-          'sensor.blitzortung_lightning_counter': [{ start: now - 60 * 60 * 1000, end: now, max: 1234 }],
+          'sensor.blitzortung_lightning_counter': [
+            { start: now - 60 * 60 * 1000, end: now, change: 1234, state: 1234 },
+          ],
         }),
       };
       card.setConfig({ ...mockConfig });

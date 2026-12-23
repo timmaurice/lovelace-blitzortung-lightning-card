@@ -527,16 +527,7 @@ export class BlitzortungLightningCard extends LitElement {
 
     try {
       type StatisticsResponse = {
-        [statistic_id: string]: Array<{
-          start: number;
-          end: number;
-          mean?: number;
-          min?: number;
-          max?: number;
-          last_reset?: number;
-          state?: number;
-          sum?: number;
-        }>;
+        [statistic_id: string]: Array<{ start: number; end: number; change?: number | null; state?: number | null }>;
       };
       const statisticsData = await this.hass.callWS<StatisticsResponse>({
         type: 'recorder/statistics_during_period',
@@ -544,49 +535,26 @@ export class BlitzortungLightningCard extends LitElement {
         end_time: now.toISOString(),
         statistic_ids: [counterEntityId],
         period: 'hour', // Aggregate data per hour
-        types: ['max', 'state'], // Get max value for counter, and state for timestamp
+        types: ['change', 'state'], // Strikes within the hour, and the counter at its end
       });
 
       let latestStrikeTime: Date | null = null;
-      let maxStrikeTotal: number | null = null;
+      let strikeTotal: number | null = null;
 
-      if (statisticsData) {
-        const counterData = statisticsData[counterEntityId] ?? [];
-
-        let latestTs = 0;
-        let lastNonZeroIdx = -1;
-
-        // 1. Find the latest strike time by iterating backwards.
-        for (let i = counterData.length - 1; i >= 0; i--) {
-          const dp = counterData[i];
-          const val = dp.max ?? dp.state;
-          if (val !== undefined && !isNaN(val) && val > 0) {
-            lastNonZeroIdx = i;
-            latestTs = dp.start;
-            break;
-          }
-        }
-
-        if (lastNonZeroIdx !== -1) {
-          latestStrikeTime = new Date(latestTs);
-
-          // 2. Find the maximum strike total of the most recent storm.
-          // We iterate backwards from the last activity until we find a zero or missing value.
-          let stormMax = 0;
-          for (let i = lastNonZeroIdx; i >= 0; i--) {
-            const dp = counterData[i];
-            const val = dp.max ?? dp.state;
-            if (val === undefined || isNaN(val) || val === 0) {
-              break; // End of the latest storm
-            }
-            if (val > stormMax) {
-              stormMax = val;
-            }
-          }
-          maxStrikeTotal = stormMax;
+      // The last hour with strikes, by `change`: the counter itself keeps its value for hours after
+      // the last strike, or is already back at 0 when the hour ends, depending on the integration's
+      // time window.
+      const counterData = statisticsData?.[counterEntityId] ?? [];
+      for (let i = counterData.length - 1; i >= 0; i--) {
+        const { start, change, state } = counterData[i];
+        if (change && change > 0) {
+          latestStrikeTime = new Date(start);
+          // A counter already reset by the end of the hour had reached this much before that.
+          strikeTotal = state || (counterData[i - 1]?.state ?? 0) + change;
+          break;
         }
       }
-      this._lastStrikeInformation = { time: latestStrikeTime, total: maxStrikeTotal };
+      this._lastStrikeInformation = { time: latestStrikeTime, total: strikeTotal };
     } catch (err) {
       console.warn('[Blitzortung Card] Failed to update strike info', err);
       this._lastStrikeInformation = { time: null, total: null };

@@ -204,7 +204,7 @@ The card is designed to work out-of-the-box with the Blitzortung integration, wi
 
 - The **radar and map** features automatically use all `geo_location.lightning_strike_*` entities created by the Blitzortung integration.
 - The **history chart** fetches data for your `counter` entity directly using the Home Assistant history API.
-- The **last storm information** (shown when no strikes are active) is retrieved from your `counter` entity's long-term statistics via the WebSocket API.
+- The **last storm information** (shown when no strikes are active) is retrieved from your `counter` entity's long-term statistics via the WebSocket API. They are hourly, so the time shown is the start of the hour of the last strike.
 - The card uses your default Home Assistant location (`zone.home`). You can override this by selecting a different zone entity in the card's configuration for better accuracy via the `location_zone_entity` option.
 
 ### History Chart
