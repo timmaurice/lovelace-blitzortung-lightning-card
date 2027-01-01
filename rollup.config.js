@@ -115,7 +115,7 @@ export default {
           code = compile(filePath, { style: 'compressed' }).css.toString();
         }
         // Use PostCSS with cssnano for all CSS, including compiled SASS
-        const result = await postcss([cssnano({ preset: 'default' })]).process(code, { from: undefined });
+        const result = await postcss([cssnano()]).process(code, { from: undefined });
         return result.css;
       },
     }),
