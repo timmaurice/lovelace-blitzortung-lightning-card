@@ -17,6 +17,10 @@ updates:
       - dependency-name: 'typescript'
         update-types:
           - 'version-update:semver-major'
+      # vite does not accept sass 2 yet.
+      - dependency-name: 'sass'
+        update-types:
+          - 'version-update:semver-major'
     # Group all npm dependencies into a single pull request
     groups:
       npm-dependencies:
